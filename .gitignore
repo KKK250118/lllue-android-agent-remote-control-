@@ -1,0 +1,9 @@
+*.apk
+*.idsig
+*.keystore
+*.jks
+deps/*.aar
+.env
+*.png
+*.jpg
+build/

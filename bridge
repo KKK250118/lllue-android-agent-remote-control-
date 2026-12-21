@@ -1,0 +1,255 @@
+#!/usr/bin/env bash
+# lllueBridge client: reach the tablet through Muse's Tailscale tunnel proxy.
+# Token is read from ~/.config/lllue-bridge/env and passed to curl via stdin
+# config, so it never appears in process arguments or logs.
+set -euo pipefail
+
+ENV_FILE="$HOME/.config/lllue-bridge/env"
+[ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE" >&2; exit 1; }
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+: "${BRIDGE_TOKEN:?BRIDGE_TOKEN not set in $ENV_FILE}"
+BRIDGE_PORT="${BRIDGE_PORT:-18766}"
+if [ -z "${BRIDGE_HOST:-}" ]; then
+  echo "BRIDGE_HOST is empty: fill in the tablet's tailnet IP (100.x) in $ENV_FILE" >&2
+  exit 1
+fi
+BASE="http://${BRIDGE_HOST}:${BRIDGE_PORT}"
+
+PROXY_ARGS=()
+if [ -n "${HTTPS_PROXY:-}" ]; then
+  PROXY_ARGS=(--proxy "${HTTPS_PROXY%:*}:3130")
+fi
+
+# curl with auth header from stdin config; extra args pass through.
+# Usage: req METHOD PATH [curl args...]   (request body, if any, on stdin after config)
+req() {
+  local method="$1" path="$2"; shift 2
+  {
+    printf 'header = "Authorization: Bearer %s"\n' "$BRIDGE_TOKEN"
+    printf 'header = "Content-Type: application/json"\n'
+  } | curl -sS --fail-with-body --max-time 90 "${PROXY_ARGS[@]}" \
+      -K - -X "$method" "$@" "${BASE}${path}"
+  echo
+}
+
+# POST a JSON payload built by python3 from argv pairs (safe escaping).
+post_json() {
+  local path="$1"; shift
+  python3 - "$@" <<'PY' > /tmp/.lllue-bridge-payload.$$.json
+import json, sys
+obj = {}
+args = sys.argv[1:]
+for i in range(0, len(args), 2):
+    k, v = args[i], args[i + 1]
+    if v == "true":
+        obj[k] = True
+    elif v == "false":
+        obj[k] = False
+    else:
+        try:
+            obj[k] = int(v)
+        except ValueError:
+            try:
+                obj[k] = float(v)
+            except ValueError:
+                obj[k] = v
+print(json.dumps(obj))
+PY
+  local payload=/tmp/.lllue-bridge-payload.$$.json
+  req POST "$path" --data-binary "@$payload"
+  rm -f "$payload"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  status) req GET /status ;;
+  tree)
+    # Default compact (text/desc nodes only, small + fast); --full for full tree.
+    if [ "${1:-}" = "--full" ]; then
+      req GET /tree
+    else
+      req GET "/tree?compact=1"
+    fi
+    ;;
+  screenshot)
+    # Default: 900px-wide JPEG (fast). Coordinate conversion:
+    #   original_x = small_x * X-Screen-Width  / X-Image-Width
+    #   original_y = small_y * X-Screen-Height / X-Image-Height
+    # (tablet portrait: factor = 2120/900 ≈ 2.356)
+    # --full: original-size PNG, coordinates are already screen pixels.
+    full=0; out=""
+    for arg in "$@"; do
+      if [ "$arg" = "--full" ]; then full=1; else out="$arg"; fi
+    done
+    if [ "$full" = 1 ]; then
+      out="${out:-/tmp/lllue-bridge-screenshot.png}"
+      shot_path="/screenshot?full=1"
+    else
+      out="${out:-/tmp/lllue-bridge-screenshot.jpg}"
+      shot_path="/screenshot"
+    fi
+    hdr="/tmp/.lllue-bridge-hdr.$$.txt"
+    {
+      printf 'header = "Authorization: Bearer %s"\n' "$BRIDGE_TOKEN"
+    } | curl -sS --fail-with-body --max-time 30 "${PROXY_ARGS[@]}" \
+        -K - -D "$hdr" -o "$out" "${BASE}${shot_path}"
+    echo "$out"
+    grep -i '^X-\(Screen\|Image\)-' "$hdr" | tr -d '\r' || true
+    rm -f "$hdr"
+    ;;
+  tap_text)  post_json /tap_text text "$1" timeout_ms "${2:-8000}" ;;
+  tap)       post_json /tap x "$1" y "$2" ;;
+  longpress) post_json /longpress x "$1" y "$2" ms "${3:-600}" ;;
+  swipe)     post_json /swipe x1 "$1" y1 "$2" x2 "$3" y2 "$4" ms "${5:-300}" ;;
+  key)       post_json /key name "$1" ;;
+  text)      post_json /text text "$1" ;;
+  launch)    post_json /launch package "$1" ;;
+  settings)
+    if [ $# -eq 0 ]; then
+      req GET /settings
+    else
+      post_json /settings idle_timeout_s "$1"
+    fi
+    ;;
+  rules)
+    sub="${1:-list}"; shift || true
+    case "$sub" in
+      list) req GET /rules ;;
+      add)
+        src="${1:?rules add needs JSON string or @file}"
+        if [ "${src#@}" != "$src" ]; then
+          req POST /rules --data-binary "$src"
+        else
+          printf '%s' "$src" > /tmp/.lllue-bridge-rule.$$.json
+          req POST /rules --data-binary "@/tmp/.lllue-bridge-rule.$$.json"
+          rm -f /tmp/.lllue-bridge-rule.$$.json
+        fi
+        ;;
+      delete)
+        name="$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1")"
+        req DELETE "/rules/$name"
+        ;;
+      toggle)
+        name="$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1")"
+        if [ -n "${2:-}" ]; then
+          post_json "/rules/$name/toggle" enabled "$2"
+        else
+          req POST "/rules/$name/toggle" --data-binary '{}'
+        fi
+        ;;
+      *) echo "usage: bridge rules list|add <json|@file>|delete <name>|toggle <name> [true|false]" >&2; exit 2 ;;
+    esac
+    ;;
+  vdisp)
+    # Experimental Shizuku virtual display; does not wake the main screen.
+    sub="${1:-probe}"; shift || true
+    case "$sub" in
+      probe) req GET /vdisp/probe ;;
+      create) post_json /vdisp/create width "${1:-1600}" height "${2:-2560}" dpi "${3:-320}" ;;
+      launch) post_json /vdisp/launch package "$1" ;;
+      tap) post_json /vdisp/tap x "$1" y "$2" ;;
+      swipe) post_json /vdisp/swipe x1 "$1" y1 "$2" x2 "$3" y2 "$4" ms "${5:-300}" ;;
+      key) post_json /vdisp/key name "$1" ;;
+      destroy) req POST /vdisp/destroy --data-binary '{}' ;;
+      screenshot)
+        out="${1:-/tmp/lllue-bridge-vdisp.jpg}"
+        { printf 'header = "Authorization: Bearer %s"\n' "$BRIDGE_TOKEN"; } \
+          | curl -sS --fail-with-body --max-time 30 "${PROXY_ARGS[@]}" \
+              -K - -o "$out" "${BASE}/vdisp/screenshot"
+        echo "$out"
+        ;;
+      *) echo "usage: bridge vdisp probe|create [w h dpi]|launch <pkg>|tap X Y|swipe X1 Y1 X2 Y2 [ms]|key back|home|recents|screenshot [out.jpg]|destroy" >&2; exit 2 ;;
+    esac
+    ;;
+  flow)
+    # flow 'launch com.example.app; tap_text 评论; wait_text 发送; text 你好'
+    # One round-trip: tablet executes all steps locally, returns compact tree.
+    python3 - "$1" > /tmp/.lllue-bridge-flow.$$.json <<'PY'
+import json, sys
+actions = []
+for step in sys.argv[1].split(';'):
+    p = step.strip().split(None, 1)
+    if not p:
+        continue
+    verb, arg = p[0], (p[1] if len(p) > 1 else '')
+    if verb == 'launch':
+        actions.append({'type': 'launch', 'package': arg})
+    elif verb == 'tap_text':
+        actions.append({'type': 'tap_text', 'text': arg, 'timeout_ms': 8000})
+    elif verb == 'wait_text':
+        actions.append({'type': 'wait_text', 'text': arg, 'timeout_ms': 8000})
+    elif verb == 'wait':
+        actions.append({'type': 'wait', 'ms': int(arg or 1000)})
+    elif verb == 'key':
+        actions.append({'type': 'key', 'name': arg})
+    elif verb == 'text':
+        actions.append({'type': 'text', 'text': arg})
+    elif verb == 'tap':
+        x, y = arg.split()
+        actions.append({'type': 'tap', 'x': int(x), 'y': int(y)})
+    elif verb == 'swipe':
+        x1, y1, x2, y2 = [int(v) for v in arg.split()[:4]]
+        actions.append({'type': 'swipe', 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'ms': 300})
+    else:
+        sys.exit(f'unknown flow verb: {verb}')
+print(json.dumps({'actions': actions, 'return_tree': True}))
+PY
+    req POST /batch --data-binary "@/tmp/.lllue-bridge-flow.$$.json" > /tmp/.lllue-bridge-flow-out.$$.json
+    rm -f /tmp/.lllue-bridge-flow.$$.json
+    python3 - /tmp/.lllue-bridge-flow-out.$$.json <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print('ok:', d.get('ok'), 'elapsed_ms:', d.get('elapsed_ms'))
+for s in d.get('steps', []):
+    print(' step:', s)
+tree = d.get('tree') or {}
+nodes = tree.get('nodes', []) if isinstance(tree, dict) else []
+print('page:', tree.get('package') if isinstance(tree, dict) else '', 'nodes:', len(nodes))
+for n in nodes[:40]:
+    t = (n.get('text') or n.get('desc') or '').replace('\n', ' ')[:60]
+    if t:
+        print(' ', t, n.get('cx'), n.get('cy'))
+PY
+    rm -f /tmp/.lllue-bridge-flow-out.$$.json
+    ;;
+  batch)
+    # batch '<json>'  or  batch @file.json
+    src="${1:?batch needs JSON string or @file}"
+    if [ "${src#@}" != "$src" ]; then
+      req POST /batch --data-binary "$src"
+    else
+      printf '%s' "$src" > /tmp/.lllue-bridge-batch.$$.json
+      req POST /batch --data-binary "@/tmp/.lllue-bridge-batch.$$.json"
+      rm -f /tmp/.lllue-bridge-batch.$$.json
+    fi
+    ;;
+  *)
+    cat >&2 <<'EOF'
+usage: bridge <command> [args]
+  status
+  tree [--full]                 # default compact: text/desc nodes + center coords
+  screenshot [output.jpg]       # default 900px JPEG; original = small * Screen/Image
+  screenshot --full [out.png]   # original-size PNG
+  tap X Y                       # screen-pixel coordinates
+  tap_text "评论" [timeout_ms]  # find text/desc locally on tablet and tap it
+  longpress X Y [ms]
+  swipe X1 Y1 X2 Y2 [ms]
+  key back|home|recents
+  text "文字"
+  launch com.example.app
+  flow 'launch com.example.app; tap_text 评论; wait_text 发送'
+                                # DEFAULT: one round-trip batch, compact result
+  batch '{"actions":[{"type":"tap_text","text":"评论","timeout_ms":8000}],"return_tree":true}'
+  batch @actions.json
+  settings [idle_timeout_s]     # get settings, or set idle screen-off timeout
+  rules list
+  rules add '{"name":"skip-ad","trigger_text":"跳过","actions":[{"type":"tap_text","text":"跳过"}],"cooldown_ms":10000}'
+  rules delete <name>
+  rules toggle <name> [true|false]
+  vdisp probe|create|launch <pkg>|tap X Y|screenshot [out.jpg]|destroy
+                                # experimental Shizuku virtual display
+EOF
+    exit 2
+    ;;
+esac

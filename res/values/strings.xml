@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">lllueBridge</string>
+    <string name="accessibility_label">lllueBridge 远程操控</string>
+    <string name="accessibility_description">让云端 Muse 通过你的 Tailscale 私人网络读取屏幕并点击、滑动、输入。仅在你开启时工作。</string>
+</resources>
