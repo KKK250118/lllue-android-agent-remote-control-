@@ -4,6 +4,9 @@
 无障碍读屏 + 按文字点击 + 批量指令本地执行，不走公网中继，不用电脑常开。
 闲置手机、平板都能当被控端，插电放家里即可。
 
+**前提**：操控方必须是能跑命令的 AI Agent（如 Muse、Codex、Claude Code 这类
+带云电脑/终端的），纯聊天型 AI（网页版豆包、DeepSeek 对话等）用不了。
+
 > **Android remote control for AI agents over Tailscale.** Accessibility-based
 > screen reading, zero-screenshot tap-by-text, batched actions executed locally
 > on the device, local trigger rules, wake-on-command. No public relay, no
