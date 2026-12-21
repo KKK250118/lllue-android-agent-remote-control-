@@ -32,20 +32,30 @@ AI Agent（云端/电脑）→ Tailscale 私人网络 → 设备 Tailscale App �
 - 无障碍权限很强：能读屏幕、能点击输入。只在自己的设备上开，不要在该设备登录银行/支付账号。
 - 令牌怀疑泄露：换令牌重新构建重装，旧 APK 作废。
 
-## 构建
+## 给 AI Agent 的一键安装
 
-需要 JDK 17+、Android SDK（build-tools、platform android-35+）、Shizuku API AAR。
-
-1. 从 [Shizuku 官方仓库](https://github.com/RikkaApps/Shizuku-API) 下载 13.1.5 版
-   `aidl`、`api`、`provider`、`shared` 四个 AAR 放进 `deps/`。
-2. 生成自己的令牌和签名密钥，设置环境变量后运行构建脚本：
+把本仓库链接发给你的 AI Agent，让它执行：
 
 ```sh
-export BRIDGE_TOKEN="$(openssl rand -hex 24)"
-export KEYSTORE_PASS="你的签名密码"
-# build.sh 会在 ~/workspace/android-toolchain 下找工具链，可按需修改路径
-./build.sh
+git clone https://github.com/KKK250118/lllue-android-agent-remote-control-.git
+cd lllue-android-agent-remote-control-
+./setup.sh
 ```
+
+`setup.sh` 自动完成：生成专属令牌和签名密码（存 `~/.config/lllue-bridge/env`，不进仓库）、
+从 Maven Central 下载 Shizuku API AAR、构建 APK 到 `dist/`、写好客户端配置，
+最后打印设备端安装步骤。Agent 把 `dist/bridge.zip` 发给用户安装即可。
+
+前提：Agent 环境有 JDK 17+ 和 Android SDK（build-tools 34、platform android-34），
+路径不在默认位置时设 `ANDROID_SDK_ROOT`。没有的话让 Agent 先装，或用 GitHub Actions 构建。
+
+## 手动构建
+
+需要 JDK 17+、Android SDK（build-tools 34、platform android-34）。
+
+1. 把 Shizuku API 13.1.5 的 `aidl`、`api`、`provider`、`shared` 四个 AAR 放进 `deps/`
+   （Maven Central：`dev.rikka.shizuku:<name>:13.1.5`）。
+2. 在 `~/.config/lllue-bridge/env` 写 `BRIDGE_TOKEN` 和 `KEYSTORE_PASS`，运行 `./build.sh`。
 
 ## 安装与使用
 

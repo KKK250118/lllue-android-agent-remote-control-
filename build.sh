@@ -5,15 +5,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-TOOLCHAIN="$HOME/workspace/android-toolchain"
-export JAVA_HOME="$TOOLCHAIN/jdk"
-export PATH="$JAVA_HOME/bin:$PATH"
-SDK="$TOOLCHAIN/sdk"
-BUILD_TOOLS="$SDK/build-tools/34.0.0"
-ANDROID_JAR="$SDK/platforms/android-34/android.jar"
+TOOLCHAIN="${TOOLCHAIN:-$HOME/workspace/android-toolchain}"
+if [ -d "$TOOLCHAIN/jdk" ]; then
+  export JAVA_HOME="$TOOLCHAIN/jdk"
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$TOOLCHAIN/sdk}}"
+BUILD_TOOLS="${BUILD_TOOLS:-$SDK/build-tools/34.0.0}"
+ANDROID_JAR="${ANDROID_JAR:-$SDK/platforms/android-34/android.jar}"
 ENV_FILE="$HOME/.config/lllue-bridge/env"
 KEYSTORE="$HOME/.config/lllue-bridge/keystore.jks"
-OUT_DIR="$HOME/workspace/your_files/lllue-bridge"
+OUT_DIR="${OUT_DIR:-$ROOT/dist}"
 OUT_APK="$OUT_DIR/lllue-bridge.apk"
 
 [ -f "$ENV_FILE" ] || { echo "missing $ENV_FILE" >&2; exit 1; }

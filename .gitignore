@@ -7,3 +7,4 @@ deps/*.aar
 *.png
 *.jpg
 build/
+dist/
