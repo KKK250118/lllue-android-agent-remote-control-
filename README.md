@@ -2,6 +2,13 @@
 
 让云端 AI Agent 通过你已有的 Tailscale 私人网络操控安卓平板/手机主屏。
 无障碍读屏 + 按文字点击 + 批量指令本地执行，不走公网中继，不用电脑常开。
+闲置手机、平板都能当被控端，插电放家里即可。
+
+> **Android remote control for AI agents over Tailscale.** Accessibility-based
+> screen reading, zero-screenshot tap-by-text, batched actions executed locally
+> on the device, local trigger rules, wake-on-command. No public relay, no
+> always-on computer. Any spare Android phone or tablet works as the target.
+> Agents: see [AGENT.md](AGENT.md), run `./setup.sh` to build a per-user APK.
 
 ## 架构
 
